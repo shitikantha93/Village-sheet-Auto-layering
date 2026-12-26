@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Village Sheet Auto-Layering</title>
+<style>
+  body { font-family: sans-serif; margin: 0; background: #121212; color: #f1f1f1; }
+  header { background: #1f2937; padding: 14px; text-align: center; font-size: 18px; font-weight: bold; }
+  .panel { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .btn { background: #2563eb; color: #fff; border: none; padding: 12px; border-radius: 8px; font-size: 15px; font-weight: bold; }
+  .btn.green { background: #16a34a; }
+  .card { background: #1e1e1e; padding: 12px; border-radius: 8px; border: 1px solid #333; }
+  .row { display: flex; align-items: center; justify-content: space-between; margin: 6px 0; }
+  canvas { width: 100%; background: #000; border: 1px solid #444; border-radius: 6px; }
+  #status { font-size: 13px; color: #93c5fd; text-align: center; }
+</style>
+</head>
+<body>
+<header>Village Sheet Auto-Layering</header>
+<div class="panel">
+  <input type="file" id="fileInput" accept="image/*" style="display:none">
+  <button class="btn" onclick="document.getElementById('fileInput').click()">1. Select Village Sheet (PNG/JPG)</button>
+
+  <div class="card">
+    <div class="row"><span>Line Sensitivity</span><span id="threshVal">160</span></div>
+    <input type="range" id="thresh" min="60" max="240" value="160" style="width:100%" oninput="document.getElementById('threshVal').innerText=this.value; processImage();">
+    <div class="row"><label><input type="checkbox" id="chkBase" checked onchange="renderLayers()"> C-SITE-BASE-VILLAGE (Red)</label></div>
+    <div class="row"><label><input type="checkbox" id="chkParc" checked onchange="renderLayers()"> C-PARC-VECT-VILLAGE (Green)</label></div>
+    <div class="row"><label><input type="checkbox" id="chkOrig" checked onchange="renderLayers()"> Original Sheet Background</label></div>
+  </div>
+
+  <div id="status">Koi village sheet select karein...</div>
+  <canvas id="canvas"></canvas>
+
+  <button class="btn green" onclick="exportDXF()">2. Export Layered DXF (Downloads)</button>
+</div>
+
+<script>
+let origImg = null;
+let edgePoints = [];
+let imgW = 0, imgH = 0;
+
+document.getElementById('fileInput').addEventListener('change', function(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(ev) {
+    const img = new Image();
+    img.onload = function() {
+      origImg = img;
+      const maxDim = 900;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      imgW = Math.round(img.width * scale);
+      imgH = Math.round(img.height * scale);
+      const canvas = document.getElementById('canvas');
+      canvas.width = imgW;
+      canvas.height = imgH;
+      processImage();
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+function processImage() {
+  if (!origImg) return;
+  const off = document.createElement('canvas');
+  off.width = imgW; off.height = imgH;
+  const octx = off.getContext('2d');
+  octx.drawImage(origImg, 0, 0, imgW, imgH);
+  const data = octx.getImageData(0, 0, imgW, imgH).data;
+  const t = parseInt(document.getElementById('thresh').value, 10);
+
+  edgePoints = [];
+  for (let y = 1; y < imgH - 1; y += 2) {
+    let runStart = -1;
+    for (let x = 1; x < imgW - 1; x++) {
+      const idx = (y * imgW + x) * 4;
+      const gray = 0.299 * data[idx] + 0.587 * data[idx+1] + 0.114 * data[idx+2];
+      if (gray < t) {
+        if (runStart === -1) runStart = x;
+      } else if (runStart !== -1) {
+        if (x - runStart >= 3) {
+          edgePoints.push({x1: runStart, y1: y, x2: x, y2: y});
+        }
+        runStart = -1;
+      }
+    }
+  }
+  document.getElementById('status').innerText = "Detected vector segments: " + edgePoints.length;
+  renderLayers();
+}
+
+function renderLayers() {
+  if (!origImg) return;
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, imgW, imgH);
+
+  if (document.getElementById('chkOrig').checked) {
+    ctx.globalAlpha = 0.45;
+    ctx.drawImage(origImg, 0, 0, imgW, imgH);
+    ctx.globalAlpha = 1.0;
+  }
+
+  if (document.getElementById('chkParc').checked) {
+    ctx.strokeStyle = "#22c55e";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const s of edgePoints) {
+      ctx.moveTo(s.x1, s.y1);
+      ctx.lineTo(s.x2, s.y2);
+    }
+    ctx.stroke();
+  }
+
+  if (document.getElementById('chkBase').checked) {
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(4, 4, imgW - 8, imgH - 8);
+  }
+}
+
+function exportDXF() {
+  if (!edgePoints.length) {
+    alert("Pehle koi village sheet select karein.");
+    return;
+  }
+  let dxf = "0\nSECTION\n2\nENTITIES\n";
+  // Outer base boundary
+  const bx1 = 0, by1 = 0, bx2 = imgW, by2 = imgH;
+  const border = [[bx1,by1,bx2,by1],[bx2,by1,bx2,by2],[bx2,by2,bx1,by2],[bx1,by2,bx1,by1]];
+  for (const b of border) {
+    dxf += `0\nLINE\n8\nC-SITE-BASE-VILLAGE\n10\n${b[0]}\n20\n${b[1]}\n11\n${b[2]}\n21\n${b[3]}\n`;
+  }
+  // Plot segments
+  for (const s of edgePoints) {
+    dxf += `0\nLINE\n8\nC-PARC-VECT-VILLAGE\n10\n${s.x1}\n20\n${imgH - s.y1}\n11\n${s.x2}\n21\n${imgH - s.y2}\n`;
+  }
+  dxf += "0\nENDSEC\n0\nEOF\n";
+
+  if (window.AndroidBridge && window.AndroidBridge.saveDxf) {
+    window.AndroidBridge.saveDxf("C-CADA-MAP-VILLAGE.dxf", dxf);
+  } else {
+    const blob = new Blob([dxf], {type: "application/dxf"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "C-CADA-MAP-VILLAGE.dxf";
+    a.click();
+  }
+}
+</script>
+</body>
+</html>
