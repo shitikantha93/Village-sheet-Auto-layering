@@ -47,33 +47,29 @@ def process_and_export_dxf(input_path, output_dxf="C-CADA-MAP-VILLAGE.dxf"):
     doc = ezdxf.new("R2010")
     msp = doc.modelspace()
 
-    doc.layers.add("C-SITE-BASE-VILLAGE", color=1)   # Red: Outer Village Boundary
-    doc.layers.add("C-PARC-VECT-VILLAGE", color=3)   # Green: Plot Boundaries
-    doc.layers.add("C-CADA-DETAIL-VILLAGE", color=8) # Grey: Small Details / Noise
+    doc.layers.add("C-SITE-BASE-VILLAGE", color=1)    # Red: Outer Village Boundary
+    doc.layers.add("C-PARC-VECT-VILLAGE", color=3)    # Green: Plot Boundaries
+    doc.layers.add("C-CADA-DETAIL-VILLAGE", color=8)  # Grey: Small Details / Noise
 
     if not contours:
         print("Koi contours nahi mile.")
         return
 
-    # Sabse bada contour outer boundary maan kar sort karna
     areas = [cv2.contourArea(c) for c in contours]
     max_area = max(areas) if areas else 0
 
     plot_count = 0
     for cnt, area in zip(contours, areas):
-        if area < 50:  # Bahut chhote dots/noise skip karein
+        if area < 50:
             continue
 
-        # Line ko smooth/simplify karna
         epsilon = 0.002 * cv2.arcLength(cnt, True)
         approx = cv2.approxPolyDP(cnt, epsilon, True)
 
-        # Image Y-axis ko CAD Y-axis mein flip karna
         points = [(float(pt[0][0]), float(height - pt[0][1])) for pt in approx]
         if len(points) < 2:
             continue
 
-        # Area ke hisaab se layer assign karna
         if area >= max_area * 0.85:
             layer = "C-SITE-BASE-VILLAGE"
         elif area >= 500:
